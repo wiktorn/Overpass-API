@@ -8,6 +8,7 @@ skip_prefixes = (
     'v0.6', 'beta', 'v0.7.1', 'v0.7.2', 'v0.7.3', 'v0.7.4', 'v0.7.50', 'v0.7.52',
     'v0.7.54.11',  # invalid CRC in archive
     'v0.7.51',  # no autoconf
+    'v0.7.61',  # os incompatibility
 )
 
 
