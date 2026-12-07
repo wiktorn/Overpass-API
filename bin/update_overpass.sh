@@ -17,6 +17,23 @@ if [ -z "$OVERPASS_DIFF_URL" ]; then
 	exit 0
 fi
 
+# Prints the current sequence number of the replication server (empty if unavailable)
+get_server_sequence() {
+	/app/venv/bin/python - "${OVERPASS_DIFF_URL}" /db/cookie.jar <<'EOF'
+import http.cookiejar
+import sys
+
+import osmium.replication.server as rserver
+
+with rserver.ReplicationServer(sys.argv[1]) as svr:
+    jar = http.cookiejar.MozillaCookieJar(sys.argv[2])
+    jar.load(sys.argv[2])
+    svr.set_request_parameter('cookies', jar)
+    info = svr.get_state_info()
+    print(info.sequence if info is not None else '')
+EOF
+}
+
 (
 	set -eo pipefail
 	UPDATE_ARGS=("--flush-size=${OVERPASS_FLUSH_SIZE}")
@@ -68,8 +85,19 @@ fi
 			OSMIUM_STATUS=$?
 			set -e
 			if [[ "${OSMIUM_STATUS}" -eq 3 ]]; then
+				# pyosmium-get-changes exits with 3 both when there is nothing new
+				# (logging a misleading "Error while downloading diffs.") and when
+				# the state or diff download failed. Ask the server to tell them apart.
 				rm -f "${DIFF_FILE}"
-				echo "Update finished with status code: ${OSMIUM_STATUS}"
+				LOCAL_SEQ=$(tr -d '\n\r ' </db/replicate_id)
+				SERVER_SEQ=$(get_server_sequence || true)
+				if [[ ! "${SERVER_SEQ}" =~ ^[0-9]+$ ]]; then
+					echo "Could not download replication state from ${OVERPASS_DIFF_URL}. Will retry later."
+				elif [[ "${LOCAL_SEQ}" =~ ^[0-9]+$ ]] && ((LOCAL_SEQ >= SERVER_SEQ)); then
+					echo "Already up to date (sequence ${LOCAL_SEQ}, server at ${SERVER_SEQ}). The 'Error while downloading diffs' message above can be ignored."
+				else
+					echo "Failed to download diffs (local sequence ${LOCAL_SEQ}, server at ${SERVER_SEQ}). Will retry later."
+				fi
 				break
 			elif [[ "${OSMIUM_STATUS}" -ne 0 ]]; then
 				cp -f /db/replicate_id.backup /db/replicate_id
